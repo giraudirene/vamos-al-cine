@@ -149,6 +149,9 @@ section.fest { margin-top: 36px; }
 .ev a:hover { color: var(--accent); }
 .tag { display: inline-block; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--accent); }
 .ev .desc { color: var(--muted); font-size: 13.5px; }
+.syn summary { cursor: pointer; font-weight: 600; }
+.syn p { margin: 6px 0 0; }
+a.trailer { white-space: nowrap; font-size: 14px; margin-left: 6px; }
 
 footer { color: var(--muted); font-size: 13px; padding-block: 20px 40px; border-top: 1px solid var(--line); }
 footer p { max-width: 70ch; margin: 0 0 8px; }
@@ -414,7 +417,7 @@ footer a { color: inherit; }
       trackQuery: q => `Seguir «${q}» y avisarme cuando la pongan`, follow: "Seguir", following: "Siguiendo",
       moreCinemas: n => `Ver ${n} cine${n > 1 ? "s" : ""} más`, by: "De", with: "con", votes: "votos", noScore: "sin nota",
       scoreOf: s => "Nota media en " + s, from_: "desde", free: "gratis", withDisc: "con",
-      classic: "Clásico", director: "Directora", split: "Divide", splitT: d => `Las notas de Filmaffinity, IMDb y Letterboxd difieren en ${d} puntos sobre 10`,
+      classic: "Clásico", syn: "Sinopsis", synEn: "Sinopsis de Letterboxd, en inglés", trailer: "▶ Tráiler", trailerFind: "▶ Buscar el tráiler", director: "Directora", split: "Divide", splitT: d => `Las notas de Filmaffinity, IMDb y Letterboxd difieren en ${d} puntos sobre 10`,
       isNew: "Nuevo", lastDays: "Últimos días", watch: "Watchlist",
       trackedNow: "Películas que sigues, en cartel:", inCinemas: n => `${n} cine${n > 1 ? "s" : ""}`,
       fest: "Festivales y ciclos", festIntro: "Sesiones de festival hoy en Cineteca Madrid, el Cine Doré, Sala Berlanga y La Casa Encendida.",
@@ -466,7 +469,7 @@ footer a { color: inherit; }
       trackQuery: q => `Follow "${q}" and tell me when it's on`, follow: "Follow", following: "Following",
       moreCinemas: n => `Show ${n} more cinema${n > 1 ? "s" : ""}`, by: "By", with: "with", votes: "votes", noScore: "no score",
       scoreOf: s => "Average score on " + s, from_: "from", free: "free", withDisc: "with",
-      classic: "Classic", director: "Woman director", split: "Divisive", splitT: d => `Filmaffinity, IMDb and Letterboxd scores differ by ${d} points out of 10`,
+      classic: "Classic", syn: "Synopsis", synEn: "Synopsis from Letterboxd", trailer: "▶ Trailer", trailerFind: "▶ Find the trailer", director: "Woman director", split: "Divisive", splitT: d => `Filmaffinity, IMDb and Letterboxd scores differ by ${d} points out of 10`,
       isNew: "New", lastDays: "Last days", watch: "Watchlist",
       trackedNow: "Films you follow, now showing:", inCinemas: n => `${n} cinema${n > 1 ? "s" : ""}`,
       fest: "Festivals and seasons", festIntro: "Festival screenings today at Cineteca Madrid, Cine Doré, Sala Berlanga and La Casa Encendida.",
@@ -517,7 +520,7 @@ footer a { color: inherit; }
       trackQuery: q => `Suivre « ${q} » et me prévenir quand il passe`, follow: "Suivre", following: "Suivi",
       moreCinemas: n => `Voir ${n} cinéma${n > 1 ? "s" : ""} de plus`, by: "De", with: "avec", votes: "votes", noScore: "pas de note",
       scoreOf: s => "Note moyenne sur " + s, from_: "dès", free: "gratuit", withDisc: "avec",
-      classic: "Classique", director: "Réalisatrice", split: "Divise", splitT: d => `Les notes Filmaffinity, IMDb et Letterboxd diffèrent de ${d} points sur 10`,
+      classic: "Classique", syn: "Synopsis", synEn: "Synopsis de Letterboxd, en anglais", trailer: "▶ Bande-annonce", trailerFind: "▶ Chercher la bande-annonce", director: "Réalisatrice", split: "Divise", splitT: d => `Les notes Filmaffinity, IMDb et Letterboxd diffèrent de ${d} points sur 10`,
       isNew: "Nouveau", lastDays: "Derniers jours", watch: "Watchlist",
       trackedNow: "Films que vous suivez, à l'affiche :", inCinemas: n => `${n} cinéma${n > 1 ? "s" : ""}`,
       fest: "Festivals et cycles", festIntro: "Séances de festival aujourd'hui à la Cineteca Madrid, au Cine Doré, à la Sala Berlanga et à La Casa Encendida.",
@@ -680,6 +683,11 @@ footer a { color: inherit; }
     if (u) return esc(u.date >= todayIso ? T("opens")(dayFmt(u.date)) : T("opened")(dayFmt(u.date)));
     return T("notYet");
   }
+  // synopsis (Letterboxd, English) and trailer (YouTube; a search link when Letterboxd has none)
+  const trailerUrl = f => f.tr ? "https://www.youtube.com/watch?v=" + encodeURIComponent(f.tr)
+    : "https://www.youtube.com/results?search_query=" + encodeURIComponent([f.orig || f.t, f.y, lang === "en" ? "trailer" : lang === "fr" ? "bande annonce" : "tráiler"].filter(Boolean).join(" "));
+  const trailerLink = f => `<a class="trailer" href="${esc(trailerUrl(f))}" target="_blank" rel="noopener">${T(f.tr ? "trailer" : "trailerFind")}</a>`;
+  const synHtml = (f, open) => f.se ? `<details class="syn"${open ? " open" : ""}><summary>${T("syn")}</summary><p lang="en">${esc(f.se)}</p>${lang === "en" ? "" : `<p class="meta">${T("synEn")}</p>`}</details>` : "";
   function upRow(u) {
     const tr = isTracked(u);
     const genres = (u.g && u.g.length ? u.g.slice(0, 3).map(g => GENRES[lang][g] || g) : (u.ge || []).slice(0, 3)).join(", ");
@@ -688,7 +696,7 @@ footer a { color: inherit; }
     return `<div class="up">${u.img ? `<img class="uposter" src="${u.img}" alt="" loading="lazy">` : `<div class="uposter"></div>`}
       <div><a href="${esc(u.u)}" target="_blank" rel="noopener">${esc(u.t)}</a>${u.y ? ` <span class="yr">${u.y}</span>` : ""}${pickOf(u) ? `<span class="badge pick">${T("pick")}</span>` : ""}
         ${pickNoteHtml(u)}<div class="when3">${esc(u.date >= todayIso ? T("opens")(dayFmt(u.date)) : T("opened")(dayFmt(u.date)))}</div>
-        ${meta ? `<div class="meta">${meta}</div>` : ""}${u.orig ? `<div class="meta">${esc(u.orig)}</div>` : ""}${rates ? `<div class="others">${rates}</div>` : ""}${isAdmin() ? `<div><button class="more pickbtn" type="button" data-upick="${u.uidx}">${pickOf(u) ? T("pickEdit") : T("pickAdd")}</button></div>` : ""}</div>
+        ${meta ? `<div class="meta">${meta}</div>` : ""}${u.orig ? `<div class="meta">${esc(u.orig)}</div>` : ""}${rates ? `<div class="others">${rates}</div>` : ""}<div class="others">${trailerLink(u)}</div>${synHtml(u, false)}${isAdmin() ? `<div><button class="more pickbtn" type="button" data-upick="${u.uidx}">${pickOf(u) ? T("pickEdit") : T("pickAdd")}</button></div>` : ""}</div>
       <button class="follow" type="button" data-utrack="${u.uidx}" aria-pressed="${tr}">${tr ? "✓ " + T("following") : "+ " + T("follow")}</button></div>`;
   }
   const inWatchlist = f => state.wl.some(w => f.keys.includes(norm(w.n)) && (!w.y || !f.y || Math.abs(w.y - f.y) <= 1));
@@ -1522,7 +1530,8 @@ footer a { color: inherit; }
         <div class="fhead">${f.img ? `<img src="${f.img}" alt="">` : ""}<div>
           ${f.d ? `<p class="meta">${T("by")} <b>${esc(f.d)}</b>${f.cast && f.cast.length ? ", " + T("with") + " " + esc(f.cast.join(", ")) : ""}</p>` : ""}
           <p>${badges(f)}</p>${pickNoteHtml(f)}
-          <button class="follow" type="button" data-track="${i}" aria-pressed="${tr}">${tr ? "✓ " + T("following") : "+ " + T("follow")}</button></div></div>
+          <button class="follow" type="button" data-track="${i}" aria-pressed="${tr}">${tr ? "✓ " + T("following") : "+ " + T("follow")}</button> ${trailerLink(f)}</div></div>
+        ${synHtml(f, true)}
         <div><h4>${T("scores")}</h4><dl class="kv">${scores}${sb ? `<dt>${T("clubScore")}</dt><dd>${club.n ? `<span class="rstars">${starsTxt(Math.round(club.avg))}</span> ${num(club.avg, 1)} <span class="meta">· ${club.n}</span>` : `<span class="meta">${T("noClub")}</span>`}</dd>` : ""}</dl></div>
         ${pickEditorHtml(f, pmsg, perr)}
         ${sb ? `<div><h4>${T("yourReview")}</h4>${form}</div>` : ""}

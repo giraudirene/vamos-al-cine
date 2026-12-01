@@ -18,3 +18,8 @@ python3 -I "$C/enrich_imdb_letterboxd.py" "$D" "$P/cache/imdb" 2> "$D/enrich.log
 python3 -I "$C/enrich_wikidata.py" "$D" 2> "$D/wikidata.log"; \
 python3 -I "$C/render_page.py" "$D" "$P/site/index.html"
 python3 -I "$C/email_alerts.py" "$D" 2> "$D/email.log" || echo "Email alerts failed"
+# Public run summary (counts only; the email log is left out): <site>/status.txt
+{ echo "run $(date '+%F %H:%M %Z')"
+  for f in fa ec extra arthouse cineteca estrenos build enrich wikidata; do
+    [ -f "$D/$f.log" ] && { echo "== $f"; grep -v '^\[' "$D/$f.log" | tail -n 8; }
+  done; } > "$P/site/status.txt" 2>/dev/null || true

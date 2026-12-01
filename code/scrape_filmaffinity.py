@@ -5,6 +5,7 @@ One page per cinema holds ~3 days, the Filmaffinity rating and a (VOSE) tag in t
 Later days come from the capped "ver más días" requests, which rotate (least recently fetched first),
 and from yesterday's file: sessions beyond the days today's page shows are kept, so the weeks fill in over runs.
 Time budget: theatre pages stop after THEATER_BUDGET, extra days after TOTAL_BUDGET; a second HTTP 429 stops everything.
+Cinemas publish their programme Friday to Thursday, so days after Thursday are often not out yet.
 """
 import datetime, html, json, re, sys, time, urllib.parse, urllib.request
 
@@ -13,10 +14,11 @@ LIST = "https://www.filmaffinity.com/es/theaters.php?state=ES-M"
 THEATER = "https://www.filmaffinity.com/es/theater-showtimes.php?id={}"
 DELAY = 3.0
 AJAX = "https://www.filmaffinity.com/es/theaters.ajax.php"
-MORE_MAX = 150          # extra requests per day for days beyond the first ~3
+MORE_MAX = 400          # extra requests per day for days beyond the first ~3
+MORE_DELAY = 4.0
 MORE_MIN_RATING = 6.5
 THEATER_BUDGET = 20 * 60   # seconds
-TOTAL_BUDGET = 30 * 60
+TOTAL_BUDGET = 40 * 60
 START = time.time()
 BLOCKED = False            # set after Filmaffinity refused twice: no more requests this run
 MONTHS = {m: i + 1 for i, m in enumerate("enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre".split())}
@@ -82,24 +84,42 @@ def parse_rows(block, vose, label):
     return shows
 
 
-def more_days(out, log):
-    """The theatre page shows ~3 days; 'ver más días' is one request per film and cinema.
-    Fetch it only for well-rated films, capped; least recently fetched first (then VOSE, rating),
-    so the cap covers different films each day. Stops at the first refusal or when the time budget is spent."""
+def prev_late(prev, out):
+    """(cinema id, film id) pairs whose later days are already known from yesterday's file
+    (sessions after the last day today's page shows for that cinema)."""
+    covered = {c["fa_tid"]: max((s["date"] for f in c["films"] for s in f["shows"]), default="") for c in out}
+    known = set()
+    for pc in prev.get("cinemas", []):
+        last = covered.get(pc["fa_tid"])
+        for pf in pc["films"]:
+            if last and any(s["date"] > last for s in pf["shows"]):
+                known.add((pc["fa_tid"], pf["fa_id"]))
+    return known
+
+
+def more_days(out, log, prev):
+    """The theatre page shows ~3 days; 'ver más días' is one request per film, cinema and version.
+    Order: well-rated or unrated films first (low-rated last), blocks whose later days are not known yet first,
+    then least recently fetched, VOSE, rating. A refusal (429) pauses 2 min and goes on; a second one stops.
+    Also stops at MORE_MAX requests or when the time budget is spent."""
+    global BLOCKED
+    known = prev_late(prev, out)
     todo = []
     for c in out:
         for f in c["films"]:
             for m in f.pop("more", []):
-                if (f.get("rating") or 0) >= MORE_MIN_RATING:
-                    key = f'{m["t"]}|{m["m"]}|{m["st"]}'
-                    todo.append((log.get(key, ""), -int(m["vose"]), -(f["rating"] or 0), key, m, f))
-    todo.sort(key=lambda x: x[:3])
-    done = 0
-    for _, _, _, key, m, f in todo[:MORE_MAX]:
+                key = f'{m["t"]}|{m["m"]}|{m["st"]}'
+                r = f.get("rating")
+                tier = 0 if r is None or r >= MORE_MIN_RATING else 1
+                todo.append(((tier, (c["fa_tid"], f["fa_id"]) in known, log.get(key, ""), -int(m["vose"]), -(r or 0)), key, m, f))
+    todo.sort(key=lambda x: x[0])
+    done = errors = refused = 0
+    stop = "cap reached" if len(todo) > MORE_MAX else "all fetched"
+    for _, key, m, f in todo[:MORE_MAX]:
         if BLOCKED or elapsed() > TOTAL_BUDGET:
-            print("  more days: time budget spent" if not BLOCKED else "  more days: blocked", file=sys.stderr)
+            stop = "blocked" if BLOCKED else "time budget spent"
             break
-        time.sleep(DELAY)
+        time.sleep(MORE_DELAY)
         try:
             data = urllib.parse.urlencode({"action": "getMovieTheaterShowtimesBs", "theaterId": m["t"],
                                            "movieId": m["m"], "stId": m["st"]}).encode()
@@ -108,13 +128,28 @@ def more_days(out, log):
             with urllib.request.urlopen(req, timeout=30) as r:
                 block = json.loads(r.read().decode("utf-8", "ignore")).get("showtimes", "")
         except Exception as e:
-            print("  more days stopped:", e, file=sys.stderr)
-            break
+            if "429" in str(e):
+                refused += 1
+                print(f"  more days: refused ({refused}) after {done} requests, {elapsed() / 60:.1f} min", file=sys.stderr)
+                if refused >= 2:
+                    BLOCKED = True
+                    stop = "refused twice"
+                    break
+                time.sleep(120)
+            else:
+                errors += 1
+                print("  more days error:", key, e, file=sys.stderr)
+                if errors >= 10:
+                    stop = "10 errors"
+                    break
+            continue
         have = {(s["date"], s["time"], s["room"]) for s in f["shows"]}
         f["shows"] += [s for s in parse_rows(block, m["vose"], m["label"]) if (s["date"], s["time"], s["room"]) not in have]
         log[key] = TODAY.isoformat()
         done += 1
-    print(f"more days: {done} of {len(todo)} candidate blocks fetched", file=sys.stderr)
+    n_new = sum(1 for x in todo if x[0][0] == 0 and not x[0][1])
+    print(f"more days: {done} of {len(todo)} blocks fetched ({n_new} well-rated without known later days); "
+          f"stop: {stop}; {elapsed() / 60:.1f} min", file=sys.stderr)
 
 
 def parse_theater(page):
@@ -222,7 +257,7 @@ def main(datadir):
         print(f"[{i+1}/{len(theaters)}] {html.unescape(name)}: {len(info['films'])} films, {n} shows", file=sys.stderr)
     fresh = sum(1 for c in out if c["films"])
     if fresh >= 10:
-        more_days(out, log)
+        more_days(out, log, prev)
     for c in out:
         for f in c["films"]:
             f.pop("more", None)

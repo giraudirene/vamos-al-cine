@@ -5,13 +5,15 @@ datasets (Spanish 'akas' titles, primary and original titles). Letterboxd: /imdb
 to the film page, whose schema.org data holds the average (out of 5) and the count.
 
 Usage: python3 -I enrich_imdb_letterboxd.py DATADIR IMDBDIR
-Cache: DATADIR/ext_ratings.json (id -> {imdb, im_r, im_v, lb_r, lb_v, lb_u})
+The same Letterboxd page gives the synopsis (English) and the trailer's YouTube id.
+Cache: DATADIR/ext_ratings.json (id -> {imdb, im_r, im_v, lb_r, lb_v, lb_u, lb_syn, lb_tr})
 """
-import gzip, json, os, re, sys, time, unicodedata, urllib.request
+import gzip, html, json, os, re, sys, time, unicodedata, urllib.request
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 KINDS = {"movie", "tvMovie", "video", "short", "tvSpecial"}
 THIS_YEAR = time.localtime().tm_year
+BACKFILL_MAX = 150
 
 
 def norm(s):
@@ -24,6 +26,16 @@ def get(url):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.geturl(), r.read().decode("utf-8", "ignore")
+
+
+def lb_extra(page):
+    """Synopsis and trailer (YouTube id) from a Letterboxd film page; empty strings when missing."""
+    m = re.search(r'<meta name="description" content="([^"]*)"', page)
+    syn = html.unescape(m.group(1)).strip() if m else ""
+    if syn.lower().startswith("letterboxd"):        # site blurb, not a synopsis
+        syn = ""
+    t = re.search(r'youtube(?:-nocookie)?\.com/embed/([\w-]{11})', page)
+    return syn, t.group(1) if t else ""
 
 
 def imdb_match(films, imdbdir):
@@ -110,10 +122,15 @@ def main(datadir, imdbdir):
         if tc:
             r = votes.get(tc)
             c["im_r"], c["im_v"] = (r if r else (None, 0))
+    backfill = 0                                   # films cached before synopses were kept: refetch a few per run
     for i, f in enumerate(films):
         c = cache[f["id"]]
-        if not c.get("imdb") or "lb_u" in c:
+        if not c.get("imdb"):
             continue
+        if "lb_u" in c:
+            if "lb_syn" in c or not c["lb_u"] or backfill >= BACKFILL_MAX:
+                continue
+            backfill += 1
         time.sleep(1.5)
         try:
             url, page = get(f"https://letterboxd.com/imdb/{c['imdb']}/")
@@ -125,6 +142,7 @@ def main(datadir, imdbdir):
         c["lb_u"] = url if "/film/" in url else ""
         c["lb_r"] = float(r.group(1)) if r else None
         c["lb_v"] = int(n.group(1)) if n else 0
+        c["lb_syn"], c["lb_tr"] = lb_extra(page) if c["lb_u"] else ("", "")
         print(f"[{i+1}/{len(films)}] {f['t']} -> {c['imdb']} imdb {c.get('im_r')} lb {c['lb_r']}", file=sys.stderr)
         json.dump(cache, open(cache_path, "w"))
     json.dump(cache, open(cache_path, "w"))
@@ -133,9 +151,11 @@ def main(datadir, imdbdir):
         f["imdb"] = c.get("imdb", "")
         f["ir"], f["iv"] = c.get("im_r"), c.get("im_v", 0)
         f["lr"], f["lv"], f["lu"] = c.get("lb_r"), c.get("lb_v", 0), c.get("lb_u", "")
+        f["se"], f["tr"] = c.get("lb_syn", ""), c.get("lb_tr", "")
     json.dump(site, open(f"{datadir}/site_data.json", "w"), ensure_ascii=False, separators=(",", ":"))
     n = len(shown)
-    print(f"imdb {sum(1 for f in shown if f['ir'])}/{n}, letterboxd {sum(1 for f in shown if f['lr'])}/{n}", file=sys.stderr)
+    print(f"imdb {sum(1 for f in shown if f['ir'])}/{n}, letterboxd {sum(1 for f in shown if f['lr'])}/{n}, "
+          f"synopsis {sum(1 for f in shown if f['se'])}/{n}, trailer {sum(1 for f in shown if f['tr'])}/{n}", file=sys.stderr)
     up = site.get("upcoming", [])
     print(f"upcoming: imdb id {sum(1 for f in up if f['imdb'])}/{len(up)}, letterboxd {sum(1 for f in up if f['lr'])}", file=sys.stderr)
 
